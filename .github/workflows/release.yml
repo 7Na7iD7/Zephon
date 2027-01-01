@@ -1,0 +1,347 @@
+# Builds Zephon for a tag `v1.2.3`, tries each package on a computer that has nothing of ours, and puts
+# them on the page of that release. The release begins as a draft, so nobody finds one without its
+# files. A change to how it is packed is built and tried too, but not published, and so is whatever
+# branch somebody starts this for by hand.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths:
+      - ".github/workflows/release.yml"
+      - ".github/try/**"
+      - "packaging/**"
+      - "crates/zephon-app/build.rs"
+      - "rust-toolchain.toml"
+  workflow_dispatch:
+    inputs:
+      screen:
+        description: Also use the packages on the screens of a Mac and a Windows computer, for pictures
+        type: boolean
+
+concurrency:
+  group: release-${{ github.ref }}-${{ github.event_name == 'workflow_dispatch' && github.run_id || '' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  helpers:
+    name: Helpers for ${{ matrix.system }} on ${{ matrix.machine }}
+    runs-on: ${{ matrix.system == 'macos' && 'macos-latest' || 'ubuntu-24.04' }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        system: [macos, windows]
+        machine: [aarch64, x86_64]
+    env:
+      # https://github.com/mstorsjo/llvm-mingw
+      LLVM_MINGW: llvm-mingw-20261215-ucrt-ubuntu-22.04-x86_64
+      LLVM_MINGW_SUM: 7f4e94c4c3a22644d55d161c15c3c0cb4aae2373a83af87e460bb8c0af7058be
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        id: kept
+        with:
+          path: helpers
+          key: helpers-${{ matrix.system }}-${{ matrix.machine }}-${{ hashFiles('packaging/helpers.sh', '.github/workflows/release.yml') }}
+      - name: What builds them
+        if: steps.kept.outputs.cache-hit != 'true'
+        run: |
+          if [ "$RUNNER_OS" = macOS ]; then
+            brew install --quiet meson nasm ninja pkgconf
+          else
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends meson nasm ninja-build pkg-config
+            curl --fail --silent --show-error --location --retry 5 --output "$LLVM_MINGW.tar.xz" \
+              "https://github.com/mstorsjo/llvm-mingw/releases/download/20261215/$LLVM_MINGW.tar.xz"
+            sha256sum "$LLVM_MINGW.tar.xz"
+            echo "$LLVM_MINGW_SUM  $LLVM_MINGW.tar.xz" | sha256sum --check
+            tar -xf "$LLVM_MINGW.tar.xz" -C "$RUNNER_TEMP"
+            echo "$RUNNER_TEMP/$LLVM_MINGW/bin" >> "$GITHUB_PATH"
+          fi
+      - name: Build
+        if: steps.kept.outputs.cache-hit != 'true'
+        run: packaging/helpers.sh ${{ matrix.system }} ${{ matrix.machine }} helpers
+      # An artifact forgets which files are programs.
+      - run: tar -cf helpers.tar helpers
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: helpers-${{ matrix.system }}-${{ matrix.machine }}
+          path: helpers.tar
+          retention-days: 3
+
+  linux:
+    name: Build for Linux on ${{ matrix.machine }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    strategy:
+      matrix:
+        include:
+          - machine: x86_64
+            runner: ubuntu-24.04
+          - machine: aarch64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The tag names the version
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
+          test "$GITHUB_REF_NAME" = "v$version"
+      - name: System packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            cmake libasound2-dev libclang-dev libpipewire-0.3-dev pkg-config
+      - name: Build and pack
+        run: packaging/tarball.sh dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: zephon-linux-${{ matrix.machine }}
+          path: dist/*
+          if-no-files-found: error
+
+  flatpak:
+    name: Flatpak on ${{ matrix.machine }}
+    needs: linux
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    strategy:
+      matrix:
+        include:
+          - { machine: x86_64, runner: ubuntu-24.04 }
+          - { machine: aarch64, runner: ubuntu-24.04-arm }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: zephon-linux-${{ matrix.machine }}
+          path: built
+      - name: System packages
+        # The last one lets flatpak-builder read the icon, which is an SVG.
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            elfutils flatpak flatpak-builder librsvg2-common
+      - run: packaging/flatpak.sh dist built/*.tar.gz
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: zephon-flatpak-${{ matrix.machine }}
+          path: dist/*
+          if-no-files-found: error
+
+  # On another computer, which has neither the runtime nor anything else of what built it.
+  try-flatpak:
+    name: Try the Flatpak on ${{ matrix.machine }}
+    needs: flatpak
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { machine: x86_64, runner: ubuntu-24.04 }
+          - { machine: aarch64, runner: ubuntu-24.04-arm }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: zephon-flatpak-${{ matrix.machine }}
+          path: dist
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends dbus-daemon flatpak weston
+          version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
+          XDG_RUNTIME_DIR=$(mktemp -d) dbus-run-session -- .github/try/flatpak.sh dist/*.flatpak "$version"
+
+  others:
+    name: Build for ${{ matrix.system }} on ${{ matrix.machine }}
+    needs: helpers
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { system: macos, machine: aarch64, runner: macos-latest }
+          - { system: macos, machine: x86_64, runner: macos-15-intel }
+          - { system: windows, machine: aarch64, runner: windows-11-arm }
+          - { system: windows, machine: x86_64, runner: windows-latest }
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The tag names the version
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
+          test "$GITHUB_REF_NAME" = "v$version"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: helpers-${{ matrix.system }}-${{ matrix.machine }}
+      - name: Helpers
+        run: |
+          tar -xf helpers.tar
+          packaging/python.sh ${{ matrix.system }} ${{ matrix.machine }} helpers/python
+          du -sk helpers/*
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Build and pack
+        run: packaging/${{ matrix.system }}.sh helpers dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: zephon-${{ matrix.system }}-${{ matrix.machine }}
+          path: dist/*
+          if-no-files-found: error
+
+  music:
+    name: Music with the helpers for ${{ matrix.system }}
+    needs: helpers
+    runs-on: ${{ matrix.system }}-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { system: macos, machine: aarch64, beside: target/debug/Helpers }
+          - { system: windows, machine: x86_64, beside: target/debug/deps/helpers }
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Another ffmpeg, to make the files with
+        run: |
+          if [ "$RUNNER_OS" = Windows ]; then choco install --no-progress -y ffmpeg
+          else
+            # The usual one cannot make every kind of file the tests play.
+            brew install --quiet ffmpeg-full
+            echo "$(brew --prefix ffmpeg-full)/bin" >> "$GITHUB_PATH"
+          fi
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: taiki-e/install-action@fe39cc19c8f6b1bc171c48a13a5da942d7cdecbd # v2.91.13
+        with:
+          tool: nextest
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: helpers-${{ matrix.system }}-${{ matrix.machine }}
+      # Tests look for the helpers where Zephon does: beside the program that runs.
+      - run: |
+          tar -xf helpers.tar
+          mkdir -p "$BESIDE"
+          cp helpers/ffmpeg* helpers/ffprobe* "$BESIDE"
+        env:
+          BESIDE: ${{ matrix.beside }}
+      - run: >-
+          cargo nextest run --locked --profile ci --no-fail-fast
+          -p zephon-audio -p zephon-covers -p zephon-files -p zephon-state
+
+  try:
+    name: Try it on ${{ matrix.runner }}
+    needs: [linux, others]
+    if: ${{ !cancelled() }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    env:
+      PICTURES: ${{ inputs.screen && endsWith(matrix.runner, '-latest') && 'pictures' || '' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { system: linux, machine: x86_64, runner: ubuntu-24.04 }
+          - { system: linux, machine: aarch64, runner: ubuntu-24.04-arm }
+          - { system: macos, machine: aarch64, runner: macos-latest }
+          - { system: macos, machine: x86_64, runner: macos-15-intel }
+          - { system: windows, machine: aarch64, runner: windows-11-arm }
+          - { system: windows, machine: x86_64, runner: windows-latest }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: zephon-${{ matrix.system }}-${{ matrix.machine }}
+          path: dist
+      - name: Linux
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libasound2t64 libpipewire-0.3-0t64
+          tar -xf dist/*.tar.gz -C "$RUNNER_TEMP"
+          "$RUNNER_TEMP"/zephon-*/install.sh "$RUNNER_TEMP/there"
+          "$RUNNER_TEMP/there/bin/zephon" --version
+          wc -c dist/* "$RUNNER_TEMP/there/bin/zephon"
+          du -sk "$RUNNER_TEMP/there"
+      # To make songs and a film with, and something to play into.
+      - name: What pictures need on macOS
+        if: env.PICTURES && runner.os == 'macOS'
+        run: |
+          brew install --quiet ffmpeg
+          brew install --quiet --cask blackhole-2ch
+          sudo killall coreaudiod
+      - run: choco install --no-progress -y ffmpeg
+        if: env.PICTURES && runner.os == 'Windows'
+      - uses: LABSN/sound-ci-helpers@19599c3a177e6420c061a473b5aa63d1bc73c925 # v1.0.6
+        if: env.PICTURES && runner.os == 'Windows'
+      - name: macOS
+        if: runner.os == 'macOS'
+        run: |
+          version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
+          .github/try/mac.sh dist/*.dmg "$version" "$PICTURES"
+      - name: Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $version = (Select-String Cargo.toml -Pattern '^version = "(.*)"')[0].Matches.Groups[1].Value
+          .github/try/windows.ps1 (Resolve-Path dist/*-setup.exe) (Resolve-Path dist/*.zip) $version $env:PICTURES
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ always() && env.PICTURES }}
+        with:
+          name: pictures-${{ matrix.system }}
+          path: pictures
+
+  publish:
+    name: Put it on the release
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: [try, try-flatpak, music]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: zephon-*
+          path: dist
+          merge-multiple: true
+      - name: Files and their sums
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          cd dist
+          sha256sum -- * > "$RUNNER_TEMP/SHA256SUMS"
+          mv "$RUNNER_TEMP/SHA256SUMS" .
+          gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1 ||
+            gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "Zephon ${GITHUB_REF_NAME#v}" --generate-notes
+          gh release upload "$GITHUB_REF_NAME" --clobber -- *
+          gh release edit "$GITHUB_REF_NAME" --draft=false --latest

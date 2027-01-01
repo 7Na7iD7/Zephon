@@ -1,0 +1,22 @@
+[package]
+name = "zephon-ui"
+description = "The pieces Zephon's screens are made of: buttons, rows, fields, sliders, menus"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+parking_lot.workspace = true
+rune.workspace = true
+rusty-glass.workspace = true
+zephon-assets.workspace = true
+zephon-language.workspace = true
+zephon-theme.workspace = true
+
+[dev-dependencies]
+rune = { workspace = true, features = ["devtools"] }
+
+[lints]
+workspace = true

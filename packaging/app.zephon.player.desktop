@@ -1,0 +1,27 @@
+[Desktop Entry]
+Type=Application
+Version=1.5
+Name=Zephon
+GenericName=Music Player
+Comment=Play YouTube Music, your own files and your music server
+Icon=app.zephon.player
+Exec=zephon %u
+Terminal=false
+Categories=AudioVideo;Audio;Music;Player;
+Keywords=music;player;audio;song;album;playlist;lyrics;radio;youtube;
+StartupNotify=true
+StartupWMClass=app.zephon.player
+SingleMainWindow=true
+Actions=play-pause;next;previous;
+
+[Desktop Action play-pause]
+Name=Play or Pause
+Exec=zephon --play-pause
+
+[Desktop Action next]
+Name=Next Song
+Exec=zephon --next
+
+[Desktop Action previous]
+Name=Previous Song
+Exec=zephon --previous

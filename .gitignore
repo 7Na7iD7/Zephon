@@ -1,0 +1,24 @@
+# Build output
+/target
+**/target
+/dist
+
+# Editors, profiling and patch leftovers
+*.swp
+*~
+.idea/
+.vscode/
+.zed/
+perf.data*
+*.orig
+*.rej
+
+# Local environment and secrets
+.env
+.env.*
+*.pem
+*.key
+cookies*.txt
+# What makepkg leaves
+/packaging/arch/*
+!/packaging/arch/PKGBUILD

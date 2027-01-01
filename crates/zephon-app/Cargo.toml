@@ -1,0 +1,52 @@
+[package]
+name = "zephon-app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "zephon_app"
+
+[[bin]]
+name = "zephon-rs"
+path = "src/main.rs"
+
+[dependencies]
+parking_lot.workspace = true
+# The desktop's own dialog for choosing a file, through its portal.
+rune = { workspace = true, features = ["native-file-dialog"] }
+rusty-glass.workspace = true
+zephon-assets.workspace = true
+zephon-desktop.workspace = true
+zephon-language.workspace = true
+zephon-model.workspace = true
+zephon-state.workspace = true
+zephon-theme.workspace = true
+zephon-ui.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+signal-hook.workspace = true
+
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+zephon-native.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix.workspace = true
+
+[dev-dependencies]
+allocation-counter.workspace = true
+rune = { workspace = true, features = ["devtools"] }
+zephon-testkit.workspace = true
+tempfile.workspace = true
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+zbus.workspace = true
+
+[build-dependencies]
+# Puts the icon and the version into a program for Windows.
+rune-update.workspace = true
+
+[lints]
+workspace = true

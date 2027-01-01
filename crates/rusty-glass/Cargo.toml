@@ -1,0 +1,18 @@
+[package]
+name = "rusty-glass"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+# The code is MIT. Material's colour rules follow a library under Apache-2.0: THIRD_PARTY_NOTICES.md.
+license = "MIT AND Apache-2.0"
+publish.workspace = true
+
+[dependencies]
+rune.workspace = true
+
+[dev-dependencies]
+rune = { workspace = true, features = ["devtools"] }
+zephon-testkit.workspace = true
+
+[lints]
+workspace = true

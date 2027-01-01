@@ -1,0 +1,73 @@
+name: Zephon for Windows
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  helpers:
+    name: Helpers
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      LLVM_MINGW: llvm-mingw-20261215-ucrt-ubuntu-22.04-x86_64
+      LLVM_MINGW_SUM: 7f4e94c4c3a22644d55d161c15c3c0cb4aae2373a83af87e460bb8c0af7058be
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
+        id: kept
+        with:
+          path: helpers
+          key: helpers-windows-x86_64-${{ hashFiles('packaging/helpers.sh', '.github/workflows/zephon-windows.yml') }}
+      - name: What builds them
+        if: steps.kept.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends meson nasm ninja-build pkg-config
+          curl --fail --silent --show-error --location --retry 5 --output "$LLVM_MINGW.tar.xz" \
+            "https://github.com/mstorsjo/llvm-mingw/releases/download/20261215/$LLVM_MINGW.tar.xz"
+          sha256sum "$LLVM_MINGW.tar.xz"
+          echo "$LLVM_MINGW_SUM  $LLVM_MINGW.tar.xz" | sha256sum --check
+          tar -xf "$LLVM_MINGW.tar.xz" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/$LLVM_MINGW/bin" >> "$GITHUB_PATH"
+      - name: Build
+        if: steps.kept.outputs.cache-hit != 'true'
+        run: bash packaging/helpers.sh windows x86_64 helpers
+      - run: tar -cf helpers.tar helpers
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: helpers-windows-x86_64
+          path: helpers.tar
+          retention-days: 3
+
+  windows:
+    name: Installer
+    needs: helpers
+    runs-on: windows-latest
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: helpers-windows-x86_64
+      - name: Helpers
+        run: |
+          tar -xf helpers.tar
+          bash packaging/python.sh windows x86_64 helpers/python
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      - name: Build and pack
+        run: bash packaging/windows.sh helpers dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: Zephon-Windows
+          path: dist/*
+          if-no-files-found: error

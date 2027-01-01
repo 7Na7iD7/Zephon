@@ -1,0 +1,26 @@
+[package]
+name = "zephon-store"
+description = "Zephon's settings, library, history and queue on disk"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+memchr.workspace = true
+parking_lot.workspace = true
+rusqlite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+zephon-language.workspace = true
+zephon-model.workspace = true
+thiserror.workspace = true
+toml_edit.workspace = true
+
+[dev-dependencies]
+zephon-testkit.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

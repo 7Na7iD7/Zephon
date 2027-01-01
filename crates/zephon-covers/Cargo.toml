@@ -1,0 +1,24 @@
+[package]
+name = "zephon-covers"
+description = "Covers that move, and the covers of albums that the source of a song does not have"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+parking_lot.workspace = true
+serde_json.workspace = true
+zephon-language.workspace = true
+zephon-model.workspace = true
+zephon-net.workspace = true
+zephon-process.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+zephon-testkit.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

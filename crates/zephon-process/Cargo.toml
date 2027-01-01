@@ -1,0 +1,29 @@
+[package]
+name = "zephon-process"
+description = "The only place Zephon starts another program, and where it is stopped"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+parking_lot.workspace = true
+zephon-language.workspace = true
+thiserror.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+rustix.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+rustix = { workspace = true, features = ["net"] }
+
+[target.'cfg(windows)'.dependencies]
+zephon-native.workspace = true
+
+[dev-dependencies]
+zephon-testkit.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true
